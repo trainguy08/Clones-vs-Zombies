@@ -2,81 +2,75 @@
 
 public class FullMovementCamera : MonoBehaviour
 {
-    public Transform lookAt;   // spot (e.g., player head or crosshair)
-    
-    public float zoomSensitivity = 0.5f;
+    public Transform lookAt;   // Player target
 
-    public const float Y_ANGLE_MIN = -50.0f; // max look down
-    public const float Y_ANGLE_MAX = 50.0f;  // max look up
+    [Header("Settings")]
+    public float mouseSensitivity = 2.0f;
+    public float zoomSensitivity = 1.0f;
+
+    [Header("Clamping")]
+    public float minYAngle = -40f; // How far down you can look
+    public float maxYAngle = 60f;  // How far up you can look
+
+    [Header("Positioning")]
+    [SerializeField] private float heightOffset = 1.5f;     // Height above player's root position
+    [SerializeField] private float distance = 4.0f;         // Distance behind player
+    [SerializeField] private float minZoom = 2.0f;
+    [SerializeField] private float maxZoom = 8.0f;
 
     private float currentX = 0.0f;
     private float currentY = 0.0f;
-    private float invertedY;
-
-    private Vector3 position;
-
-    Vector3 offset;
-    Vector3 zoomOffset;
-
-    Vector3 closestZoomPermitted;
-    Vector3 farthestZoomPermitted;
+    private float currentZoomDistance;
 
     private void Start()
     {
-        // Set a clean default offset: X = 0 (centered), Y = 3 (height above player), Z = -6 (distance back)
-        offset = new Vector3(0f, 3.0f, -6.0f);
-        
-        zoomOffset = offset; // initial zoom offset
+        // Lock and hide cursor for third-person shooter control
+        Cursor.lockState = CursorLockMode.Locked;
+        Cursor.visible = false;
 
-        closestZoomPermitted  = offset * 0.25f;
-        farthestZoomPermitted = offset * 4f;
+        currentZoomDistance = distance;
     }
 
     private void Update()
     {
-        currentX += Input.GetAxis("Mouse X"); // rotate around player
-        currentY += Input.GetAxis("Mouse Y"); // look up and down
+        // Press Escape if you ever need to unlock your cursor for UI/testing
+        if (Input.GetKeyDown(KeyCode.Escape))
+        {
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
 
-        currentY = Mathf.Clamp(currentY, Y_ANGLE_MIN, Y_ANGLE_MAX);
-        invertedY = -currentY; // to achieve desired behavior
+        // Mouse look inputs (Inverted Mouse Y by subtracting instead of adding)
+        currentX += Input.GetAxis("Mouse X") * mouseSensitivity;
+        currentY -= Input.GetAxis("Mouse Y") * mouseSensitivity;
+
+        // Clamp vertical angle so the camera doesn't flip over
+        currentY = Mathf.Clamp(currentY, minYAngle, maxYAngle);
     }
 
     private void LateUpdate()
     {
         if (lookAt == null) return;
 
-        Vector3 direction = Vector3.zero;  // needed for Quaternion multiplication      
-        Quaternion rotation = Quaternion.Euler(invertedY, currentX, 0);
-
-        if (Input.GetKey(KeyCode.R))
+        // Handle zooming smoothly with the mouse scroll wheel
+        float scroll = Input.mouseScrollDelta.y;
+        if (scroll != 0)
         {
-            float delta = Input.mouseScrollDelta.y * zoomSensitivity;  
-
-            if (delta != 0)
-            {
-                zoomOffset *= (1 + delta); // zoom
-            }
-
-            if (zoomOffset.magnitude < closestZoomPermitted.magnitude)
-            {
-                zoomOffset = closestZoomPermitted;
-            }
-            else if (zoomOffset.magnitude > farthestZoomPermitted.magnitude)
-            {
-                zoomOffset = farthestZoomPermitted;
-            }
-
-            direction.z = zoomOffset.z; // keep camera behind player at zoom offset
+            currentZoomDistance -= scroll * zoomSensitivity;
+            currentZoomDistance = Mathf.Clamp(currentZoomDistance, minZoom, maxZoom);
         }
-        else 
-        {
-            zoomOffset = offset; // restore
-            direction.z = offset.z;
-        }
-        
-        Vector3 endPosition = lookAt.position + rotation * direction;
-        
-        transform.position = endPosition;
-        transform.LookAt(lookAt.position);
+
+        // 1. Determine the focus point on the player (e.g., chest/head height)
+        Vector3 focusPoint = lookAt.position + Vector3.up * heightOffset;
+
+        // 2. Calculate the rotation based on mouse X and Y movement
+        Quaternion rotation = Quaternion.Euler(currentY, currentX, 0);
+
+        // 3. Position the camera behind the focus point at the correct zoom distance
+        Vector3 negDistance = new Vector3(0.0f, 0.0f, -currentZoomDistance);
+        Vector3 finalPosition = rotation * negDistance + focusPoint;
+
+        transform.position = finalPosition;
+        transform.rotation = rotation;
     }
 }

@@ -1,74 +1,90 @@
 using UnityEngine;
+using UnityEngine.AI;
 
+[RequireComponent(typeof(NavMeshAgent))]
 [RequireComponent(typeof(Rigidbody))]
 public class EnemyFollow : MonoBehaviour
 {
     [Header("Chase Settings")]
     [SerializeField] private float moveSpeed = 5f;
     [SerializeField] private float detectionRange = 12f;
-    [SerializeField] private float stoppingDistance = 1.2f;
-    [SerializeField] private float rotationSpeed = 10f;
+    [SerializeField] private float stoppingDistance = 1.5f;
+    [SerializeField] private float turnSpeed = 8f;
 
     [Header("Attack & Knockback Settings")]
     [SerializeField] private int attackDamage = 15;
     [SerializeField] private float attackCooldown = 1.5f;
-    [SerializeField] private float attackRange = 1.8f;
+    [SerializeField] private float attackRange = 2.0f;
     [SerializeField] private float knockbackForce = 12f;
     [SerializeField] private float knockbackUpwardForce = 4f;
 
     [Header("Targeting Tags")]
     [SerializeField] private string playerTag = "Player";
 
+    private NavMeshAgent agent;
     private Rigidbody rb;
+    private Animator animator;
     private Transform currentNearestTarget;
-    private GameObject touchedTarget;
     private float lastAttackTime = -Mathf.Infinity;
+
+    private static readonly int IsWalkingHash = Animator.StringToHash("isWalking");
+    private static readonly int AttackHash = Animator.StringToHash("Attack");
 
     private void Awake()
     {
+        agent = GetComponent<NavMeshAgent>();
         rb = GetComponent<Rigidbody>();
+        animator = GetComponentInChildren<Animator>();
+
+        agent.speed = moveSpeed;
+        agent.stoppingDistance = stoppingDistance;
+
+        if (rb != null)
+        {
+            rb.isKinematic = true;
+        }
     }
 
     private void Update()
     {
         FindNearestTarget();
-
-        // Clear stale contact reference if the touched object was destroyed or is no longer the active target
-        if (touchedTarget == null || currentNearestTarget == null || touchedTarget.transform != currentNearestTarget)
-        {
-            touchedTarget = null;
-        }
-
+        HandleMovement();
         HandleAttack();
+        UpdateAnimations();
     }
 
-    private void FixedUpdate()
+    private void HandleMovement()
     {
-        if (currentNearestTarget == null || touchedTarget != null)
+        if (currentNearestTarget == null)
         {
-            StopMovement();
+            agent.isStopped = true;
             return;
         }
 
-        Vector3 directionToTarget = currentNearestTarget.position - transform.position;
-        directionToTarget.y = 0f;
-        float distance = directionToTarget.magnitude;
+        float distance = Vector3.Distance(transform.position, currentNearestTarget.position);
 
-        if (distance <= detectionRange && distance > stoppingDistance)
+        // If outside stopping distance, chase the target. If inside, stop agent and face target manually.
+        if (distance > stoppingDistance)
         {
-            Vector3 moveDir = directionToTarget.normalized;
-
-            Quaternion targetRotation = Quaternion.LookRotation(moveDir);
-            rb.MoveRotation(Quaternion.Slerp(rb.rotation, targetRotation, rotationSpeed * Time.fixedDeltaTime));
-
-            Vector3 currentVelocity = rb.velocity;
-            currentVelocity.x = moveDir.x * moveSpeed;
-            currentVelocity.z = moveDir.z * moveSpeed;
-            rb.velocity = currentVelocity;
+            agent.isStopped = false;
+            agent.SetDestination(currentNearestTarget.position);
         }
         else
         {
-            StopMovement();
+            agent.isStopped = true;
+            FaceTarget(currentNearestTarget.position);
+        }
+    }
+
+    private void FaceTarget(Vector3 targetPosition)
+    {
+        Vector3 direction = (targetPosition - transform.position);
+        direction.y = 0f;
+
+        if (direction.sqrMagnitude > 0.001f)
+        {
+            Quaternion lookRotation = Quaternion.LookRotation(direction);
+            transform.rotation = Quaternion.Slerp(transform.rotation, lookRotation, Time.deltaTime * turnSpeed);
         }
     }
 
@@ -77,8 +93,8 @@ public class EnemyFollow : MonoBehaviour
         if (currentNearestTarget == null) return;
         if (Time.time < lastAttackTime + attackCooldown) return;
 
-        float distance = Vector3.Distance(transform.position, currentNearestTarget.position);
-        if (distance <= attackRange)
+        float sqrDistance = (currentNearestTarget.position - transform.position).sqrMagnitude;
+        if (sqrDistance <= attackRange * attackRange)
         {
             AttackTarget(currentNearestTarget.gameObject);
         }
@@ -88,75 +104,65 @@ public class EnemyFollow : MonoBehaviour
     {
         lastAttackTime = Time.time;
 
-        PlayerHealth targetHealth = target.GetComponent<PlayerHealth>();
-        if (targetHealth != null)
+        if (animator != null)
+        {
+            animator.SetTrigger(AttackHash);
+        }
+
+        if (target.TryGetComponent(out PlayerHealth targetHealth))
         {
             targetHealth.TakeDamage(attackDamage);
         }
 
-        Rigidbody targetRb = target.GetComponent<Rigidbody>();
-        if (targetRb != null)
+        if (target.TryGetComponent(out Rigidbody targetRb))
         {
             Vector3 pushDirection = (target.transform.position - transform.position);
             pushDirection.y = 0f;
-            pushDirection = pushDirection.normalized;
+            pushDirection.Normalize();
 
             Vector3 knockbackVector = (pushDirection * knockbackForce) + (Vector3.up * knockbackUpwardForce);
             targetRb.AddForce(knockbackVector, ForceMode.Impulse);
         }
     }
 
+    private void UpdateAnimations()
+    {
+        if (animator == null) return;
+
+        // Drive walk animation based on whether the agent is actively moving
+        bool isMoving = !agent.isStopped && agent.velocity.sqrMagnitude > 0.1f;
+        animator.SetBool(IsWalkingHash, isMoving);
+    }
+
     private void FindNearestTarget()
     {
         Transform closest = null;
-        float shortestDistance = Mathf.Infinity;
+        float shortestSqrDistance = detectionRange * detectionRange;
 
         GameObject[] players = GameObject.FindGameObjectsWithTag(playerTag);
         foreach (GameObject player in players)
         {
-            float dist = Vector3.Distance(transform.position, player.transform.position);
-            if (dist < shortestDistance)
-            {
-                shortestDistance = dist;
-                closest = player.transform;
-            }
+            EvaluateCandidate(player.transform, ref closest, ref shortestSqrDistance);
         }
 
-        CloneBehavior[] clones = FindObjectsOfType<CloneBehavior>();
+        CloneBehavior[] clones = FindObjectsByType<CloneBehavior>(FindObjectsSortMode.None);
         foreach (CloneBehavior clone in clones)
         {
-            float dist = Vector3.Distance(transform.position, clone.transform.position);
-            if (dist < shortestDistance)
-            {
-                shortestDistance = dist;
-                closest = clone.transform;
-            }
+            EvaluateCandidate(clone.transform, ref closest, ref shortestSqrDistance);
         }
 
-        currentNearestTarget = (shortestDistance <= detectionRange) ? closest : null;
+        currentNearestTarget = (shortestSqrDistance <= detectionRange * detectionRange) ? closest : null;
     }
 
-    private void StopMovement()
+    private void EvaluateCandidate(Transform candidate, ref Transform closest, ref float shortestSqrDistance)
     {
-        Vector3 currentVelocity = rb.velocity;
-        currentVelocity.x = 0f;
-        currentVelocity.z = 0f;
-        rb.velocity = currentVelocity;
-    }
+        if (candidate == null) return;
 
-    private void OnCollisionEnter(Collision collision)
-    {
-        if (collision.transform == currentNearestTarget || collision.gameObject.CompareTag(playerTag) || collision.gameObject.GetComponent<CloneBehavior>() != null)
+        float sqrDist = (candidate.position - transform.position).sqrMagnitude;
+        if (sqrDist < shortestSqrDistance)
         {
-            touchedTarget = collision.gameObject;
-        }
-    }
-
-    private void OnCollisionExit(Collision collision)
-    {
-        if (collision.gameObject == touchedTarget)
-        {
-            touchedTarget = null;
+            shortestSqrDistance = sqrDist;
+            closest = candidate;
         }
     }
 
