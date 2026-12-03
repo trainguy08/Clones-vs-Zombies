@@ -7,6 +7,7 @@ public class PlayerController : MonoBehaviour
 {
     [Header("Movement Settings")]
     [SerializeField] internal float speed = 8f;
+    [SerializeField] private float rotationSpeed = 15f;
 
     [Header("Jump Settings")]
     [SerializeField] internal float jumpPower = 7f;
@@ -35,8 +36,6 @@ public class PlayerController : MonoBehaviour
     private bool isLunging;
     private float lastLungeTime = -Mathf.Infinity;
 
-    private List<GameObject> activeClones = new List<GameObject>();
-
     private void Awake()
     {
         rb = GetComponent<Rigidbody>();
@@ -55,16 +54,21 @@ public class PlayerController : MonoBehaviour
         if (isLunging) return;
 
         moveForwardBackward = 0f;
-        if (Input.GetKey(KeyCode.W)) moveForwardBackward += 0.5f;
-        if (Input.GetKey(KeyCode.W) && Input.GetKey(KeyCode.LeftShift)) moveForwardBackward += 1.0f;
-        if (Input.GetKey(KeyCode.S)) moveForwardBackward -= 0.5f;
+        if (Input.GetKey(KeyCode.W))
+        {
+            moveForwardBackward = Input.GetKey(KeyCode.LeftShift) ? 1.0f : 0.5f;
+        }
+        if (Input.GetKey(KeyCode.S))
+        {
+            moveForwardBackward = -0.5f;
+        }
 
         moveStrafeLeftRight = 0f;
         if (Input.GetKey(KeyCode.D)) moveStrafeLeftRight += 1f;
         if (Input.GetKey(KeyCode.A)) moveStrafeLeftRight -= 1f;
 
         HandleJumpInput();
-
+        HandleMouseLook();
         if (animator != null)
         {
             animator.SetFloat("leftAndRight", moveStrafeLeftRight);
@@ -76,9 +80,19 @@ public class PlayerController : MonoBehaviour
     {
         if (isLunging) return;
 
+        Transform camTransform = Camera.main.transform;
+        Vector3 camForward = camTransform.forward;
+        Vector3 camRight = camTransform.right;
+        camForward.y = 0f;
+        camRight.y = 0f;
+        camForward.Normalize();
+        camRight.Normalize();
+
+        Vector3 moveDirection = (camForward * moveForwardBackward) + (camRight * moveStrafeLeftRight);
+
         Vector3 currentVelocity = rb.velocity;
-        currentVelocity.x = moveStrafeLeftRight * speed;
-        currentVelocity.z = moveForwardBackward * speed;
+        currentVelocity.x = moveDirection.x * speed;
+        currentVelocity.z = moveDirection.z * speed;
         rb.velocity = currentVelocity;
     }
 
@@ -96,8 +110,24 @@ public class PlayerController : MonoBehaviour
         }
     }
 
+    private void HandleMouseLook()
+    {
+        Transform camTransform = Camera.main.transform;
+        
+        Vector3 camForward = camTransform.forward;
+        camForward.y = 0f;
+        camForward.Normalize();
+
+        if (camForward.sqrMagnitude > 0.01f)
+        {
+            Quaternion targetRotation = Quaternion.LookRotation(camForward);
+            transform.rotation = Quaternion.RotateTowards(transform.rotation, targetRotation, rotationSpeed * 100f * Time.deltaTime);
+        }
+    }
+
     private void HandleLungeInput()
     {
+        if (!isGrounded) return; // Prevent lunging while airborne
         if (Time.time < lastLungeTime + lungeCooldown) return;
 
         bool enterPressed = Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter);
@@ -121,26 +151,19 @@ public class PlayerController : MonoBehaviour
 
     private IEnumerator PerformLunge(float direction)
     {
+        // If we've hit the permanent limit, block the lunge entirely
+        if (itemPrefab == null || CloneBehavior.totalClonesCreated >= maxClones)
+        {
+            Debug.Log("Lifetime clone limit permanently reached! Cannot lunge.");
+            yield break; 
+        }
+
         isLunging = true;
         lastLungeTime = Time.time;
 
-        if (itemPrefab != null)
-        {
-            activeClones.RemoveAll(clone => clone == null);
-
-            while (activeClones.Count >= maxClones)
-            {
-                GameObject oldestClone = activeClones[0];
-                activeClones.RemoveAt(0);
-                if (oldestClone != null)
-                {
-                    Destroy(oldestClone);
-                }
-            }
-
-            GameObject newClone = Instantiate(itemPrefab, transform.position, transform.rotation);
-            activeClones.Add(newClone);
-        }
+        Instantiate(itemPrefab, transform.position, transform.rotation);
+        CloneBehavior.totalClonesCreated++;
+        Debug.Log($"Clone spawned from player! Lifetime total: {CloneBehavior.totalClonesCreated}/{maxClones}");
 
         bool useGravityOriginal = rb.useGravity;
         rb.useGravity = false;
@@ -170,7 +193,14 @@ public class PlayerController : MonoBehaviour
 
     public void DieAndSwitchToNearestClone()
     {
-        FullMovementCamera cam = Camera.main.GetComponent<FullMovementCamera>();
+        gameObject.tag = "Untagged";
+
+        FullMovementCamera cam = null;
+        if (Camera.main != null)
+        {
+            cam = Camera.main.GetComponent<FullMovementCamera>();
+        }
+
         CloneBehavior[] allClones = FindObjectsOfType<CloneBehavior>();
 
         if (allClones.Length > 0)
@@ -180,6 +210,8 @@ public class PlayerController : MonoBehaviour
 
             foreach (CloneBehavior clone in allClones)
             {
+                if (clone == null) continue;
+
                 float distanceToClone = Vector3.Distance(transform.position, clone.transform.position);
                 if (distanceToClone < shortestDistance)
                 {
@@ -195,7 +227,7 @@ public class PlayerController : MonoBehaviour
         }
         else
         {
-            Debug.Log("No clones available! Game Over.");
+            Debug.Log("No clones available in the scene! Game Over.");
         }
 
         Destroy(gameObject);
@@ -213,4 +245,6 @@ public class PlayerController : MonoBehaviour
             }
         }
     }
+
+    
 }

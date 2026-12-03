@@ -27,7 +27,11 @@ public class CloneBehavior : MonoBehaviour
 
     [SerializeField] private Animator animator;
     [SerializeField] private KeyCode toggleKey = KeyCode.F;
-    public bool clonesCopyMovement { get; private set; } = false;
+
+    public static bool clonesCopyMovement { get; private set; } = false;
+    
+    // STATIC counter tracking lifetime clones spawned across the entire run
+    public static int totalClonesCreated = 0;
 
     private Rigidbody rb;
     private PlayerController playerController; 
@@ -37,8 +41,6 @@ public class CloneBehavior : MonoBehaviour
     private bool isGrounded;
     private bool isLunging;
     private float lastLungeTime = -Mathf.Infinity;
-
-    private List<GameObject> activeClones = new List<GameObject>();
 
     private void Awake()
     {
@@ -103,7 +105,7 @@ public class CloneBehavior : MonoBehaviour
         if (Input.GetKeyDown(toggleKey))
         {
             clonesCopyMovement = !clonesCopyMovement;
-            Debug.Log("Clone Movement Copy: " + clonesCopyMovement);
+            Debug.Log("Clone Movement Copy (Global): " + clonesCopyMovement);
         }
     }
 
@@ -134,7 +136,8 @@ public class CloneBehavior : MonoBehaviour
     private void HandleLungeInput()
     {
         if (!clonesCopyMovement) return; 
-        if ((Time.time < lastLungeTime + lungeCooldown) && !isGrounded) return;
+        if (!isGrounded) return; // Prevent clones from lunging while airborne
+        if (Time.time < lastLungeTime + lungeCooldown) return;
 
         bool enterPressed = Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter);
         bool enterHeld = Input.GetKey(KeyCode.Return) || Input.GetKey(KeyCode.KeypadEnter);
@@ -157,26 +160,19 @@ public class CloneBehavior : MonoBehaviour
 
     private IEnumerator PerformLunge(float direction)
     {
+        // If we've hit the permanent limit, block the lunge entirely
+        if (itemPrefab == null || totalClonesCreated >= maxClones)
+        {
+            Debug.Log("Lifetime clone limit permanently reached! Cannot lunge.");
+            yield break;
+        }
+
         isLunging = true;
         lastLungeTime = Time.time;
 
-        if (itemPrefab != null)
-        {
-            activeClones.RemoveAll(clone => clone == null);
-
-            while (activeClones.Count >= maxClones)
-            {
-                GameObject oldestClone = activeClones[0];
-                activeClones.RemoveAt(0);
-                if (oldestClone != null)
-                {
-                    Destroy(oldestClone);
-                }
-            }
-
-            GameObject newClone = Instantiate(itemPrefab, transform.position, transform.rotation);
-            activeClones.Add(newClone);
-        }
+        Instantiate(itemPrefab, transform.position, transform.rotation);
+        totalClonesCreated++;
+        Debug.Log($"Clone spawned! Lifetime total: {totalClonesCreated}/{maxClones}");
 
         bool useGravityOriginal = rb.useGravity;
         rb.useGravity = false;
@@ -190,7 +186,6 @@ public class CloneBehavior : MonoBehaviour
         isLunging = false;
     }
 
-    // Promotes this clone into the main player upon soul transfer
     public void PromoteToMainPlayer(FullMovementCamera camScript, PlayerController oldPlayer)
     {
         StopAllCoroutines();
