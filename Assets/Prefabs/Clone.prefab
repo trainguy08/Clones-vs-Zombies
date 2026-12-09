@@ -489,7 +489,7 @@ GameObject:
   - component: {fileID: 50574092869033239}
   m_Layer: 0
   m_Name: Clone
-  m_TagString: Untagged
+  m_TagString: Clone
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
@@ -551,7 +551,7 @@ Animator:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2044946036347682581}
   m_Enabled: 1
-  m_Avatar: {fileID: 0}
+  m_Avatar: {fileID: 9000000, guid: 66edad28924517244ac943edde15056c, type: 3}
   m_Controller: {fileID: 9100000, guid: 69c066962aef36b459b9bdf30d770c98, type: 2}
   m_CullingMode: 0
   m_UpdateMode: 0

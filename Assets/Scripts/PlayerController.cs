@@ -23,6 +23,10 @@ public class PlayerController : MonoBehaviour
     [SerializeField] internal GameObject itemPrefab;
     [SerializeField] internal int maxClones = 3;
 
+    [Header("Weapon Inventory (Max 2)")]
+    [SerializeField] private List<GameObject> inventory = new List<GameObject>();
+    private int currentWeaponIndex = 0;
+
     [Header("Optional Ground Layer")]
     [SerializeField] private LayerMask groundLayer;
 
@@ -47,8 +51,16 @@ public class PlayerController : MonoBehaviour
         }
     }
 
+    private void Start()
+    {
+        // Start completely unarmed
+        inventory.Clear();
+        currentWeaponIndex = 0;
+    }
+
     private void Update()
     {
+        HandleWeaponSwitchInput();
         HandleLungeInput();
 
         if (isLunging) return;
@@ -69,6 +81,7 @@ public class PlayerController : MonoBehaviour
 
         HandleJumpInput();
         HandleMouseLook();
+
         if (animator != null)
         {
             animator.SetFloat("leftAndRight", moveStrafeLeftRight);
@@ -76,6 +89,74 @@ public class PlayerController : MonoBehaviour
         }
     }
 
+    private void HandleWeaponSwitchInput()
+    {
+        if (inventory.Count <= 1) return;
+
+        if (Input.GetKeyDown(KeyCode.Alpha1) && currentWeaponIndex != 0)
+        {
+            currentWeaponIndex = 0;
+            UpdateActiveWeaponDisplay();
+        }
+        else if (Input.GetKeyDown(KeyCode.Alpha2) && inventory.Count > 1 && currentWeaponIndex != 1)
+        {
+            currentWeaponIndex = 1;
+            UpdateActiveWeaponDisplay();
+        }
+    }
+
+    private void UpdateActiveWeaponDisplay()
+    {
+        for (int i = 0; i < inventory.Count; i++)
+        {
+            if (inventory[i] != null)
+            {
+                inventory[i].SetActive(i == currentWeaponIndex);
+            }
+        }
+    }
+
+    public void PickUpExistingWeapon(MonoBehaviour weaponComponent)
+    {
+        if (weaponComponent == null || inventory.Contains(weaponComponent.gameObject)) return;
+
+        GameObject newWeaponObj = weaponComponent.gameObject;
+
+        if (inventory.Count >= 2)
+        {
+            GameObject oldWeaponObj = inventory[currentWeaponIndex];
+            if (oldWeaponObj != null)
+            {
+                Pistol oldPistol = oldWeaponObj.GetComponent<Pistol>();
+                if (oldPistol != null) oldPistol.DropToGround(transform.forward * 3f + Vector3.up * 2f);
+
+                Sniper oldSniper = oldWeaponObj.GetComponent<Sniper>();
+                if (oldSniper != null) oldSniper.DropToGround(transform.forward * 3f + Vector3.up * 2f);
+            }
+
+            // Equip the new weapon
+            Pistol newPistol = newWeaponObj.GetComponent<Pistol>();
+            if (newPistol != null) newPistol.EquipToPlayer(gameObject);
+
+            Sniper newSniper = newWeaponObj.GetComponent<Sniper>();
+            if (newSniper != null) newSniper.EquipToPlayer(gameObject);
+
+            inventory[currentWeaponIndex] = newWeaponObj;
+        }
+        else
+        {
+            Pistol newPistol = newWeaponObj.GetComponent<Pistol>();
+            if (newPistol != null) newPistol.EquipToPlayer(gameObject);
+
+            Sniper newSniper = newWeaponObj.GetComponent<Sniper>();
+            if (newSniper != null) newSniper.EquipToPlayer(gameObject);
+
+            inventory.Add(newWeaponObj);
+            currentWeaponIndex = inventory.Count - 1;
+        }
+
+        UpdateActiveWeaponDisplay();
+    }
     private void FixedUpdate()
     {
         if (isLunging) return;
@@ -113,7 +194,7 @@ public class PlayerController : MonoBehaviour
     private void HandleMouseLook()
     {
         Transform camTransform = Camera.main.transform;
-        
+
         Vector3 camForward = camTransform.forward;
         camForward.y = 0f;
         camForward.Normalize();
@@ -127,7 +208,7 @@ public class PlayerController : MonoBehaviour
 
     private void HandleLungeInput()
     {
-        if (!isGrounded) return; // Prevent lunging while airborne
+        if (!isGrounded) return;
         if (Time.time < lastLungeTime + lungeCooldown) return;
 
         bool enterPressed = Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter);
@@ -151,19 +232,36 @@ public class PlayerController : MonoBehaviour
 
     private IEnumerator PerformLunge(float direction)
     {
-        // If we've hit the permanent limit, block the lunge entirely
         if (itemPrefab == null || CloneBehavior.totalClonesCreated >= maxClones)
         {
             Debug.Log("Lifetime clone limit permanently reached! Cannot lunge.");
-            yield break; 
+            yield break;
         }
 
         isLunging = true;
         lastLungeTime = Time.time;
 
-        Instantiate(itemPrefab, transform.position, transform.rotation);
+        GameObject newClone = Instantiate(itemPrefab, transform.position, transform.rotation);
         CloneBehavior.totalClonesCreated++;
         Debug.Log($"Clone spawned from player! Lifetime total: {CloneBehavior.totalClonesCreated}/{maxClones}");
+
+        // Pass the currently active weapon to the clone if the player is holding one
+        if (inventory.Count > 0 && inventory[currentWeaponIndex] != null)
+        {
+            GameObject activeWeapon = inventory[currentWeaponIndex];
+            Transform cloneHandSocket = FindChildByName(newClone.transform, "HandSocket");
+            if (cloneHandSocket != null)
+            {
+                GameObject clonedWeapon = Instantiate(activeWeapon, cloneHandSocket.position, cloneHandSocket.rotation, cloneHandSocket);
+                clonedWeapon.SetActive(true);
+
+                Pistol clonePistol = clonedWeapon.GetComponent<Pistol>();
+                if (clonePistol != null)
+                {
+                    clonePistol.EquipToPlayer(newClone);
+                }
+            }
+        }
 
         bool useGravityOriginal = rb.useGravity;
         rb.useGravity = false;
@@ -175,6 +273,15 @@ public class PlayerController : MonoBehaviour
 
         rb.useGravity = useGravityOriginal;
         isLunging = false;
+    }
+
+    private Transform FindChildByName(Transform parent, string targetName)
+    {
+        foreach (Transform child in parent.GetComponentsInChildren<Transform>(true))
+        {
+            if (child.name == targetName) return child;
+        }
+        return null;
     }
 
     public void CopyStatsFrom(PlayerController other)
@@ -223,6 +330,11 @@ public class PlayerController : MonoBehaviour
             if (nearestClone != null)
             {
                 nearestClone.PromoteToMainPlayer(cam, this);
+
+                if (ZombieSpawner.Instance != null)
+                {
+                    ZombieSpawner.Instance.SetActivePlayer(nearestClone.gameObject);
+                }
             }
         }
         else
@@ -245,6 +357,4 @@ public class PlayerController : MonoBehaviour
             }
         }
     }
-
-    
 }
