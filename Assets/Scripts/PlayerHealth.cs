@@ -25,6 +25,13 @@ public class PlayerHealth : MonoBehaviour
         }
     }
 
+    public void UpgradeMaxHealth(int bonusHealth)
+    {
+        maxHealth += bonusHealth;
+        currentHealth = Mathf.Clamp(currentHealth + bonusHealth, 0, maxHealth);
+        UpdateHealthUI();
+    }
+
     public void TakeDamage(int damageAmount)
     {
         currentHealth -= damageAmount;
@@ -42,6 +49,7 @@ public class PlayerHealth : MonoBehaviour
     {
         if (healthBarSlider != null)
         {
+            healthBarSlider.maxValue = maxHealth;
             healthBarSlider.value = currentHealth;
         }
     }
@@ -59,24 +67,6 @@ public class PlayerHealth : MonoBehaviour
         else
         {
             Destroy(gameObject);
-        }
-    }
-
-    private void OnCollisionEnter(Collision collision)
-    {
-        if (collision.gameObject.CompareTag(enemyTag))
-        {
-            TakeDamage(defaultContactDamage);
-            Debug.Log($"Collided with enemy! Current Health: {currentHealth}");
-        }
-    }
-
-    private void OnTriggerEnter(Collider other)
-    {
-        if (other.CompareTag(enemyTag))
-        {
-            TakeDamage(defaultContactDamage);
-            Debug.Log($"Triggered by enemy! Current Health: {currentHealth}");
         }
     }
 }

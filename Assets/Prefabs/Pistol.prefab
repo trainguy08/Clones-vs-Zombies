@@ -209,7 +209,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   damage: 25
-  range: 173.62
+  range: 30
   fireRate: 0.35
   muzzlePoint: {fileID: 0}
   muzzleFlash: {fileID: 0}

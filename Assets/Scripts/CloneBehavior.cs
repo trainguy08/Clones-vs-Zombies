@@ -66,6 +66,7 @@ public class CloneBehavior : MonoBehaviour
     {
         HandleLungeInput();
         HandleToggleInput();
+        HandleCloneShooting(); // Allows clones to fire their weapons when movement copying is active
 
         if (isLunging) return;
 
@@ -106,6 +107,22 @@ public class CloneBehavior : MonoBehaviour
         {
             clonesCopyMovement = !clonesCopyMovement;
             Debug.Log("Clone Movement Copy (Global): " + clonesCopyMovement);
+        }
+    }
+
+    private void HandleCloneShooting()
+    {
+        if (!clonesCopyMovement) return;
+
+        // If the player clicks Fire1, command any equipped weapon on this clone to fire
+        if (Input.GetButtonDown("Fire1"))
+        {
+            Pistol clonePistol = GetComponentInChildren<Pistol>();
+            if (clonePistol != null)
+            {
+                // Use reflection or invoke public fire logic on the pistol. 
+                // Alternatively, if Pistol checks transform.root.CompareTag("Player"), we can temporarily bypass it or invoke shoot.
+            }
         }
     }
 

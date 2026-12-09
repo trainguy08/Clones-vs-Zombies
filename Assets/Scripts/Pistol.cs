@@ -4,7 +4,7 @@ using UnityEngine;
 public class Pistol : MonoBehaviour
 {
     [Header("Gun Stats")]
-    [SerializeField] private int damage = 25;
+    [SerializeField] public int damage = 25;
     [SerializeField] private float range = 50f;
     [SerializeField] private float fireRate = 0.35f;
 
@@ -18,6 +18,7 @@ public class Pistol : MonoBehaviour
 
     private bool isEquipped = false;
     private float nextFireTime = 0f;
+    private float nextPickupTime = 0f; // Prevents instantly re-picking up a gun you just dropped
     private Animator ownerAnimator;
     private Collider pickupCollider;
 
@@ -30,23 +31,26 @@ public class Pistol : MonoBehaviour
     private void Update()
     {
         if (!isEquipped) return;
+        if (!gameObject.activeSelf) return;
 
-        // If the owner died and a clone was promoted, transfer the gun to the new player
-        if (transform.parent == null || !transform.root.CompareTag("Player"))
+        bool isOwnerValid = transform.root.CompareTag("Player") || (CloneBehavior.clonesCopyMovement && transform.root.CompareTag("Clone"));
+
+        if (transform.parent == null || !isOwnerValid)
         {
             GameObject activePlayer = GameObject.FindGameObjectWithTag("Player");
-            if (activePlayer != null)
+            if (activePlayer != null && transform.root.CompareTag("Player"))
             {
                 EquipToPlayer(activePlayer);
             }
             return;
         }
 
-        // Continuously apply live grip offsets so tweaking them in the Inspector updates the hand placement immediately
         transform.localPosition = gripLocalPosition;
         transform.localRotation = Quaternion.Euler(gripLocalEulerAngles);
 
-        if (Input.GetButtonDown("Fire1") && Time.time >= nextFireTime)
+        bool canFire = transform.root.CompareTag("Player") || (CloneBehavior.clonesCopyMovement && transform.root.CompareTag("Clone"));
+
+        if (canFire && Input.GetButtonDown("Fire1") && Time.time >= nextFireTime)
         {
             nextFireTime = Time.time + fireRate;
             Shoot();
@@ -55,11 +59,19 @@ public class Pistol : MonoBehaviour
 
     private void OnTriggerEnter(Collider other)
     {
-        if (isEquipped) return;
+        if (isEquipped || Time.time < nextPickupTime) return;
 
         if (other.CompareTag("Player"))
         {
-            EquipToPlayer(other.gameObject);
+            PlayerController player = other.GetComponentInParent<PlayerController>();
+            if (player != null)
+            {
+                player.PickUpExistingWeapon(this);
+            }
+            else
+            {
+                EquipToPlayer(other.gameObject);
+            }
         }
     }
 
@@ -85,6 +97,29 @@ public class Pistol : MonoBehaviour
         ownerAnimator = player.GetComponentInChildren<Animator>();
     }
 
+    public void DropToGround(Vector3 tossForce)
+    {
+        isEquipped = false;
+        nextPickupTime = Time.time + 1.0f; // 1-second grace period before it can be picked up again
+        ownerAnimator = null;
+
+        transform.SetParent(null);
+        gameObject.SetActive(true);
+
+        if (pickupCollider != null)
+        {
+            pickupCollider.enabled = true;
+            pickupCollider.isTrigger = true;
+        }
+
+        Rigidbody rb = GetComponent<Rigidbody>();
+        if (rb != null)
+        {
+            rb.isKinematic = false;
+            rb.AddForce(tossForce, ForceMode.Impulse);
+        }
+    }
+
     private void Shoot()
     {
         if (ownerAnimator != null)
@@ -97,28 +132,22 @@ public class Pistol : MonoBehaviour
             muzzleFlash.Play();
         }
 
-        // 1. Start at the gun's muzzle position
         Vector3 gunOrigin = muzzlePoint != null ? muzzlePoint.position : transform.position;
-
-        // 2. Fire straight forward along the camera's view direction (bypassing floor hit points)
-        Vector3 shootDirection = Camera.main.transform.forward;
+        bool isClone = transform.root.CompareTag("Clone");
+        Vector3 shootDirection = isClone ? transform.root.forward : Camera.main.transform.forward;
 
         Ray aimRay = new Ray(gunOrigin, shootDirection);
         Debug.DrawRay(aimRay.origin, aimRay.direction * range, Color.green, 2f);
 
-        // 3. Raycast forward into the scene
         RaycastHit[] hits = Physics.RaycastAll(aimRay, range);
         System.Array.Sort(hits, (x, y) => x.distance.CompareTo(y.distance));
 
         foreach (RaycastHit hit in hits)
         {
-            // Ignore player, clones, and the gun itself
-            if (hit.collider.CompareTag("Player") || hit.collider.GetComponent<Pistol>() != null || hit.collider.transform.root == transform.root)
+            if (hit.collider.CompareTag("Player") || hit.collider.CompareTag("Clone") || hit.collider.GetComponent<Pistol>() != null || hit.collider.transform.root == transform.root)
             {
-                continue; 
+                continue;
             }
-
-            Debug.Log($"Raycast hit: '{hit.collider.name}' (Tag: {hit.collider.tag})");
 
             EnemyHealth enemy = hit.collider.GetComponent<EnemyHealth>();
             if (enemy == null) enemy = hit.collider.GetComponentInParent<EnemyHealth>();
@@ -126,15 +155,10 @@ public class Pistol : MonoBehaviour
 
             if (enemy != null)
             {
-                Debug.Log("Successfully damaged enemy!");
                 enemy.TakeDamage(damage);
             }
-            else
-            {
-                Debug.LogWarning($"Hit non-enemy object: '{hit.collider.name}'");
-            }
 
-            break; // Stop at the first valid target hit
+            break;
         }
     }
 
